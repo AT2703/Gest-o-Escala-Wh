@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GE Wheaton</title>
+<meta name="claude:search" content="Aplicativo para celular de gestão de escala de uma equipe de produção: calendário de folgas por turma, diário, agenda de trocas de molde lida de PDF, montagem da escala para WhatsApp, tarefas e ausências. Tem tema escuro, barra de abas embaixo e cartões. Também chamado de app de escala de turnos ou controle de folgas.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
@@ -226,6 +227,9 @@ details.mud li{padding:7px 0;border-top:1px solid var(--line);font-size:.92rem}
 details.mud li b{font-family:var(--cond);font-size:1.05rem}
 .riscado{text-decoration:line-through;color:var(--muted)}
 .sheet-f.one{grid-template-columns:1fr}
+.badge{display:inline-block;background:var(--danger);color:#fff;border-radius:999px;padding:1px 9px;font-size:1rem;line-height:1.4}
+button.chip{border:0;font:inherit;font-size:.78rem;font-weight:600;cursor:pointer}
+button.chip.lowchip{border:1px solid var(--danger)}
 .prevmsg{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
 [hidden]{display:none!important}
 .crit{display:flex;flex-wrap:wrap;gap:8px}
@@ -248,6 +252,16 @@ details.mud li b{font-family:var(--cond);font-size:1.05rem}
 .pt.foco{border:2px solid var(--primary);background:var(--primary-soft)}
 .pt.foco .ev{border-top-color:color-mix(in srgb,var(--primary) 30%,var(--line))}
 
+/* nova escala */
+.tchip{color:#111!important;font-weight:700;border:0}
+.folgas{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.day .fol{display:flex;gap:2px;overflow:hidden;white-space:nowrap}
+.day .fol i{font-style:normal;color:#111;font-weight:700;border-radius:3px;padding:0 3px;background:var(--f-bg);line-height:1.35}
+.sw{width:16px;height:16px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.18);align-self:flex-start;margin-top:3px}
+.ne-row{padding:10px 0;border-top:1px solid var(--line)}
+.ne-row:first-child{border-top:0}
+.ne-row input{margin-top:6px}
+.ne-plan{font-size:.86rem;margin-top:6px;line-height:1.5}
 /* barra inferior */
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
 .tabbar .in{display:flex;max-width:880px;margin:0 auto}
@@ -291,6 +305,7 @@ details.mud li b{font-family:var(--cond);font-size:1.05rem}
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <input type="file" id="fileImport" accept=".json,application/json" hidden>
 <input type="file" id="agArq" accept=".pdf,application/pdf,.xlsx,.xls,.xlsm" hidden>
+<input type="file" id="neArq" accept=".pdf,application/pdf" hidden>
 
 <script>
 window.addEventListener('error',function(e){var a=document.getElementById('app');if(!a||a.childElementCount)return;a.innerHTML='<div class="card"><h2>O app não conseguiu abrir</h2><p class="small">Erro: '+String(e.message||'desconhecido').replace(/</g,'&lt;')+(e.lineno?' (linha '+e.lineno+')':'')+'</p><p class="small muted">Se você copiou o código para o GitHub, confira se o arquivo foi enviado inteiro: a última linha deve ser &lt;/html&gt;. Se continuar, envie um print desta tela.</p></div>';});
@@ -336,7 +351,16 @@ const addDays=(s,n)=>{const d=parse(s);d.setDate(d.getDate()+n);return ymd(d);};
 const diffDays=(a,b)=>Math.round((parse(b)-parse(a))/86400000);
 const AREAS=['Troca de Moldes','Produção'];
 const TURNOS=['Manhã','Tarde','Noite'];
-const TIPOS=['Férias','Previsão de Férias','Falta','Afastado','Folga Acerto'];
+const TIPOS=['Férias','Previsão de Férias','Falta','Afastado','Folga Acerto','Licença'];
+/* Licença: dia dado ao funcionário (conta como folga) e precisa ser lançada no sistema */
+const LIC='Licença';
+const licPend=()=>S.eventos.filter(e=>e.tipo===LIC&&!e.lancado&&S.funcionarios.some(f=>String(f.drt)===String(e.drt)));
+const licPendDe=(f,d)=>S.eventos.some(e=>e.tipo===LIC&&!e.lancado&&String(e.drt)===String(f.drt)&&d>=e.inicio&&d<=e.fim);
+function licAviso(onde){
+  const n=licPend().length;if(!n)return '';
+  const txt=`${n} ${n>1?'licenças ainda não foram lançadas':'licença ainda não foi lançada'} no sistema.`;
+  return `<div class="alerta row" style="margin:0 0 12px;justify-content:space-between"><span>${txt}</span>${onde==='aus'?`<button type="button" class="btn sm" data-act="lic-filtro">${ui.evPend?'Ver todas':'Ver só essas'}</button>`:'<button type="button" class="btn sm" data-act="lic-ver">Ver</button>'}</div>`;
+}
 /* Previsão de férias: só o mês; a pessoa conta como fora do quadro no mês inteiro */
 const PREV='Previsão de Férias';
 const prevMes=e=>e.mes||String(e.inicio||'').slice(0,7);
@@ -395,28 +419,66 @@ const areaChip=f=>`<span class="chip area">${esc(areaOf(f))}</span>`;
 function toast(m,ms=2800){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove('on'),ms);}
 
 /* ---------- regras de escala ---------- */
-function turmaNoDia(d,f){
+/* Nova escala (desde 16/12/2026): 7 turmas; todo dia folgam 2 turmas vizinhas.
+   Ciclo de 49 dias por turma: 4 semanas 6x2, 1 semana 6x3 e 1 semana 5x3. */
+const NOVA_BASE='2026-12-16';
+const COR_GRUPO={1:'#66BB6A',2:'#F48FB1',3:'#64B5F6',4:'#FFEE58',5:'#FFA726',6:'#B39DDB',7:'#EF5350'};
+const luz=h=>{const n=parseInt(h.slice(1),16);return '#'+[n>>16,(n>>8)&255,n&255].map(v=>Math.round((v+255)/2).toString(16).padStart(2,'0')).join('').toUpperCase();};
+const COR_6X2={1:luz(COR_GRUPO[1]),2:luz(COR_GRUPO[2]),3:luz(COR_GRUPO[4]),4:luz(COR_GRUPO[6])};
+const LETRA={'Manhã':'A','Tarde':'B','Noite':'C'};
+const DIAS_SEM=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+function novaPar(d){const i=((diffDays(NOVA_BASE,d)%49)+49)%49,w=Math.floor(i/7),p=i%7;return (((7-w+p-(p>=3?1:0))-1)%7+7)%7+1;}
+function novaFolga(k,d){const s=novaPar(d);return k===s||k===s%7+1;}
+const modeloDe=e=>(e&&e.modelo)||'6x2';
+function folgaNaTurma(e,d){
+  const m=modeloDe(e);
+  if(m==='nova')return novaFolga(Number(e.grupo)||1,d);
+  if(m==='semanal')return !(Array.isArray(e.dias)?e.dias:[1,2,3,4,5]).includes(parse(d).getDay());
+  if(!e.inicio)return true;const df=diffDays(e.inicio,d);return !(df>=0&&df%8<6);
+}
+const turmaObj=n=>S.escalas.find(x=>x.nome===n);
+function trocaNoDia(d,f){
   const id=String(f.drt);
   const v=S.trocasTurma.filter(t=>String(t.drt)===id&&!(t.dataInicio&&d<t.dataInicio)&&!(t.dataFim&&d>t.dataFim));
-  if(v.length){v.sort((a,b)=>(b.dataInicio||'').localeCompare(a.dataInicio||''));return v[0].novaEscala;}
-  return turmaOrig(f);
+  if(!v.length)return null;
+  v.sort((a,b)=>(b.dataInicio||'').localeCompare(a.dataInicio||''));return v[0];
 }
+function turmaNoDia(d,f){const t=trocaNoDia(d,f);return t?t.novaEscala:turmaOrig(f);}
+function turnoNoDia(d,f){const t=trocaNoDia(d,f);return (t&&t.novoTurno)||f.turno;}
+/* Código da turma como na empresa: A3, B6, X2... */
+function codTurma(d,f){
+  const n=turmaNoDia(d,f);if(!n)return 'sem turma';
+  const e=turmaObj(n),tu=turnoNoDia(d,f);
+  if(e&&modeloDe(e)==='nova')return (LETRA[tu]||'')+(e.grupo||n);
+  if(/^[XY]$/i.test(n))return n.toUpperCase()+((TURNOS.indexOf(tu)+1)||'');
+  return n;
+}
+const corTurma=e=>!e?'':(e.cor||(modeloDe(e)==='nova'?COR_GRUPO[e.grupo]||'':''));
+const curtoTurma=n=>String(n).replace(/^6x2\s*-\s*/i,'');
+const nomeTurma=n=>/^(turma|6x2)/i.test(n)?n:'Turma '+n;
 function statusNoDia(d,f){
   const id=String(f.drt);
   if(S.extras.some(e=>String(e.drt)===id&&e.data===d))return{status:'Extra',c:'extra'};
   const ev=S.eventos.find(e=>String(e.drt)===id&&d>=e.inicio&&d<=e.fim);
-  if(ev){let c='falta';const t=(ev.tipo||'').toLowerCase();if(t.includes('fér'))c='ferias';if(ev.tipo==='Folga Acerto')c='folga';return{status:ev.tipo,c};}
+  if(ev){let c='falta';const t=(ev.tipo||'').toLowerCase();if(t.includes('fér'))c='ferias';if(ev.tipo==='Folga Acerto'||ev.tipo===LIC)c='folga';return{status:ev.tipo,c};}
   if(S.trocasTurma.some(t=>String(t.drt)===id&&t.folgaAcerto===d))return{status:'Folga Acerto',c:'folga'};
-  const e=S.escalas.find(x=>x.nome===turmaNoDia(d,f));
-  if(e&&e.inicio){const df=diffDays(e.inicio,d);if(df>=0&&df%8<6)return{status:'Trabalhando',c:'trabalho'};}
+  const e=turmaObj(turmaNoDia(d,f));
+  if(e&&!folgaNaTurma(e,d))return{status:'Trabalhando',c:'trabalho'};
   return{status:'Folga',c:'folga'};
 }
+/* Turmas de revezamento de folga no dia, só as que têm alguém nelas */
 function turmasDeFolga(d){
-  return S.escalas.filter(e=>{if(!e.inicio)return false;const df=diffDays(e.inicio,d);return df>=0&&df%8>=6;}).map(e=>e.nome);
+  const usadas=new Set(S.funcionarios.filter(f=>ativoEm(f,d)).map(f=>turmaNoDia(d,f)));
+  return S.escalas.filter(e=>modeloDe(e)!=='semanal'&&usadas.has(e.nome)&&folgaNaTurma(e,d)).map(e=>e.nome);
 }
+function turmaPill(n,cls='chip folga-chip'){const c=corTurma(turmaObj(n));return c?`<span class="${cls} tchip" style="background:${c}">${esc(nomeTurma(n))}</span>`:`<span class="${cls} s-folga">${esc(nomeTurma(n))}</span>`;}
 function folgaChip(d){
   const fol=turmasDeFolga(d);if(!fol.length)return '';
-  return `<span class="chip s-folga folga-chip">${esc(fol.map(n=>/^turma/i.test(n)?n:'Turma '+n).join(' e '))} de folga</span>`;
+  return `<span class="folgas">${fol.map(n=>turmaPill(n)).join('')}<span class="small muted">de folga</span></span>`;
+}
+function novaAviso(){
+  if(S.escalas.some(e=>modeloDe(e)==='nova')||!S.funcionarios.length||hojeStr()<NOVA_BASE)return '';
+  return `<div class="aviso row" style="justify-content:space-between;margin:0 0 12px"><span>A nova escala de 7 turmas começou em 16/12. Configure as turmas para o app seguir as novas folgas.</span><button class="btn sm" data-act="goto" data-tab="mais" data-sub="turmas">Configurar</button></div>`;
 }
 /* Limite: mínimo de pessoas trabalhando por turno em cada área */
 function abaixoLimite(d,area,turno){
@@ -426,7 +488,7 @@ function abaixoLimite(d,area,turno){
     const L=S.limites&&S.limites[a];if(!L||!L.ativo||!(L.min>0))return;
     TURNOS.forEach(t=>{
       if(turno&&turno!=='Todos'&&t!==turno)return;
-      const ps=S.funcionarios.filter(f=>ativoEm(f,d)&&areaOf(f)===a&&f.turno===t);if(!ps.length)return;
+      const ps=S.funcionarios.filter(f=>ativoEm(f,d)&&areaOf(f)===a&&turnoNoDia(d,f)===t);if(!ps.length)return;
       const n=ps.filter(f=>{const c=statusNoDia(d,f).c;return c==='trabalho'||c==='extra';}).length;
       if(n<L.min)out.push({a,t,n,min:L.min});
     });
@@ -436,6 +498,29 @@ function abaixoLimite(d,area,turno){
 function limiteAviso(lst){
   if(!lst.length)return '';
   return `<div class="alerta"><b>Abaixo do limite</b>${lst.map(x=>`<br>${esc(x.a)}, ${esc(x.t)}: ${x.n} trabalhando (mínimo ${x.min})`).join('')}</div>`;
+}
+/* Resumo das licenças para mandar no WhatsApp: nome, DRT e dia */
+function licTexto(de,ate,so){
+  const ls=S.eventos.filter(e=>e.tipo===LIC&&(!so||!e.lancado)&&(!de||e.fim>=de)&&(!ate||e.inicio<=ate)).map(e=>({e,f:S.funcionarios.find(x=>String(x.drt)===String(e.drt))})).filter(x=>x.f)
+    .sort((a,b)=>a.e.inicio.localeCompare(b.e.inicio)||String(a.f.nome).localeCompare(String(b.f.nome),'pt-BR'));
+  const per=de&&ate?` - ${br(de)} a ${br(ate)}`:de?` - a partir de ${br(de)}`:ate?` - até ${br(ate)}`:'';
+  const corpo=ls.length?ls.map(({e,f})=>`${f.nome} - DRT ${f.drt} - ${e.inicio===e.fim?br(e.inicio):`${br(e.inicio)} a ${br(e.fim)}`}`).join('\n'):'Nenhuma licença.';
+  return `Licenças${so?' a lançar':''}${per}\n\n${corpo}\n`;
+}
+function licResumo(){
+  const temPend=licPend().length>0,m=hojeStr().slice(0,7);
+  const de0=temPend?'':m+'-01',ate0=temPend?'':ymd(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0));
+  openSheet({title:'Resumo de licenças',submitLabel:'Copiar',
+    body:`<label class="switch"><input type="checkbox" name="so"${temPend?' checked':''}> Só as não lançadas</label>
+      <div class="grid2">${fld('De',`<input type="date" name="de" value="${de0}">`)}${fld('Até',`<input type="date" name="ate" value="${ate0}">`)}</div>
+      <pre class="bubble" id="licPrev"></pre>
+      <a class="btn block" id="licWa" href="#" target="_blank" rel="noopener">${ic('send')} Enviar no WhatsApp</a>`,
+    mount(form){
+      const upd=()=>{const t=licTexto(form.elements.de.value,form.elements.ate.value,form.elements.so.checked);$('#licPrev').textContent=t;$('#licWa').href='https://wa.me/?text='+encodeURIComponent(t);};
+      ['so','de','ate'].forEach(k=>{form.elements[k].addEventListener('change',upd);form.elements[k].addEventListener('input',upd);});upd();
+    },
+    submit(fd,form){copiar(licTexto(form.elements.de.value,form.elements.ate.value,form.elements.so.checked)).then(ok=>toast(ok?'Resumo copiado.':'Não deu para copiar. Toque e segure no texto.'));}
+  });
 }
 const GRUPOS=[['trabalho','Trabalhando'],['extra','Extra'],['folga','Folga'],['ferias','Férias'],['falta','Ausência']];
 function periodo(t){const a=t.dataInicio||t.data,b=t.dataFim;if(a&&b)return `${br(a)} a ${br(b)}`;if(a)return br(a);if(b)return `até ${br(b)}`;return '';}
@@ -633,7 +718,7 @@ function evRow(e,o={}){
 /* ---------- estado da tela ---------- */
 const ui={tab:'calendario',sub:null,mes:hojeStr().slice(0,7),calSel:hojeStr(),calTurno:autoTurno().turno,calArea:'Todas',
   agData:hojeStr(),agTurno:autoTurno().turno,agArea:'Todas',tarFiltro:'Aberta',exArea:'Todas',
-  evTipo:'Todos',evTurno:'Todos',evArea:'Todas',evDesde:'',evFiltros:false,fArea:'Todas',fBusca:'',fTurno:'Todos',fSit:'Todos',ttArea:'Todas',
+  evTipo:'Todos',evTurno:'Todos',evArea:'Todas',evDesde:'',evFiltros:false,evPend:false,fArea:'Todas',fBusca:'',fTurno:'Todos',fSit:'Todos',ttArea:'Todas',
   agOff:0,agDiaSel:hojeStr(),agFiltros:false,agFornos:new Set(['geral','A','B','C','1']),agKinds:new Set(['troca','parada','amostra','t2','visita','equipe','nota'])};
 let zap=null;
 let dl=null;
@@ -647,7 +732,7 @@ function autoTurno(){
 }
 function zapWorkers(){
   if(!zap)return[];
-  return S.funcionarios.filter(f=>ativoEm(f,zap.data)&&areaOf(f)==='Troca de Moldes'&&f.turno===zap.turno&&['Trabalhando','Extra'].includes(statusNoDia(zap.data,f).status));
+  return S.funcionarios.filter(f=>ativoEm(f,zap.data)&&areaOf(f)==='Troca de Moldes'&&turnoNoDia(zap.data,f)===zap.turno&&['Trabalhando','Extra'].includes(statusNoDia(zap.data,f).status));
 }
 function zapLoad(data,turno){
   const key=`${data}-${turno}`,h=S.historicoZap[key]||{};
@@ -730,7 +815,8 @@ function vCalendario(){
   const first=new Date(y,m-1,1).getDay(),last=new Date(y,m,0).getDate();
   const nome=new Date(y,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
   const hoje=hojeStr();
-  const gente=S.funcionarios.filter(f=>(f.ativo!==false||(f.inativoDesde&&f.inativoDesde>ui.mes+'-01'))&&areaOk(ui.calArea,f)&&(ui.calTurno==='Todos'||f.turno===ui.calTurno));
+  const gente=S.funcionarios.filter(f=>(f.ativo!==false||(f.inativoDesde&&f.inativoDesde>ui.mes+'-01'))&&areaOk(ui.calArea,f));
+  const calTu=(f,d)=>ui.calTurno==='Todos'||turnoNoDia(d,f)===ui.calTurno;
   if(!S.funcionarios.length){
     return `<h1>Calendário</h1><div class="card empty"><p>Nenhum colaborador cadastrado ainda.</p><p class="small">Se você já tem um backup do app antigo, importe para trazer tudo de volta.</p><button class="btn primary" data-act="goto" data-tab="mais" data-sub="sistema">Importar backup</button></div>`;
   }
@@ -739,21 +825,21 @@ function vCalendario(){
   for(let d=1;d<=last;d++){
     const ds=`${y}-${pad(m)}-${pad(d)}`;
     const cnt={trabalho:0,extra:0,folga:0,ferias:0,falta:0};
-    const gd=gente.filter(f=>ativoEm(f,ds));
+    const gd=gente.filter(f=>ativoEm(f,ds)&&calTu(f,ds));
     gd.forEach(f=>{cnt[statusNoDia(ds,f).c]++;});
     const tot=gd.length||1,trab=cnt.trabalho+cnt.extra;
     const bar=['trabalho','extra','ferias','falta','folga'].filter(k=>cnt[k]).map(k=>`<i class="b-${k}" style="width:${cnt[k]/tot*100}%"></i>`).join('');
     const fol=turmasDeFolga(ds);
     const low=abaixoLimite(ds,ui.calArea,ui.calTurno);
     cells+=`<button type="button" class="day${ds===hoje?' today':''}${ds===ui.calSel?' sel':''}${low.length?' low':''}" data-act="cal-day" data-d="${ds}" aria-label="${d}, ${trab} trabalhando${low.length?', abaixo do limite':''}${fol.length?', folga de '+esc(fol.join(' e ')):''}">${low.length?'<span class="lowmark" aria-hidden="true">!</span>':''}
-      <span class="n">${d}</span>${fol.length?`<span class="fol">${esc(fol.join('/'))}</span>`:''}
+      <span class="n">${d}</span>${fol.length?`<span class="fol">${fol.map(n=>{const c=corTurma(turmaObj(n));return `<i${c?` style="background:${c}"`:''}>${esc(curtoTurma(n))}</i>`;}).join('')}</span>`:''}
       <span class="cnt">${trab}/${gd.length}</span><span class="bar">${bar}</span></button>`;
   }
   let det='';
   if(ui.calSel&&ui.calSel.slice(0,7)===ui.mes){
     const ds=ui.calSel,fol=turmasDeFolga(ds);
     const grupos=GRUPOS.map(([c,l])=>{
-      const ps=gente.filter(f=>ativoEm(f,ds)).map(f=>({f,r:statusNoDia(ds,f)})).filter(x=>x.r.c===c);
+      const ps=gente.filter(f=>ativoEm(f,ds)&&calTu(f,ds)).map(f=>({f,r:statusNoDia(ds,f)})).filter(x=>x.r.c===c);
       if(!ps.length)return '';
       return `<div class="group"><h3>${l} <span class="muted">(${ps.length})</span></h3><div class="names">${ps.map(x=>`<span class="chip s-${c}" title="${esc(x.r.status)}">${esc(x.f.nome)}${x.r.status!==l&&c!=='trabalho'?` (${esc(x.r.status)})`:''}</span>`).join('')}</div></div>`;
     }).join('');
@@ -761,7 +847,7 @@ function vCalendario(){
       ${grupos||'<p class="muted">Ninguém nesse filtro.</p>'}
       <div class="row" style="margin-top:14px"><button class="btn sm grow" data-act="go-diario" data-d="${ds}">Ver no diário</button><button class="btn sm primary grow" data-act="go-escala" data-d="${ds}">Montar escala</button></div></div>`;
   }
-  return `<div class="card">
+  return `${novaAviso()}${licAviso('home')}<div class="card">
     <div class="cal-head"><button class="icon-btn" data-act="cal-step" data-n="-1" aria-label="Mês anterior">${ic('chevL')}</button>
       <div class="cal-month">${esc(nome)}</div>
       <button class="btn sm" data-act="cal-today">Hoje</button>
@@ -772,16 +858,16 @@ function vCalendario(){
     </div>
     <div class="cal">${cells}</div>
     <div class="legend"><span class="chip s-trabalho">Trabalho</span><span class="chip s-extra">Extra</span><span class="chip s-folga">Folga</span><span class="chip s-ferias">Férias</span><span class="chip s-falta">Ausência</span>${Object.values(S.limites).some(l=>l&&l.ativo&&l.min>0)?'<span class="chip lowchip">! Abaixo do limite</span>':''}</div>
-  </div>${det}${prevCardCal(gente)}`;
+  </div>${det}${prevCardCal(gente.filter(f=>calTu(f,ui.mes+'-15')))}`;
 }
 
 function vDiario(){
   const d=ui.agData;
-  const gente=S.funcionarios.filter(f=>ativoEm(f,d)&&areaOk(ui.agArea,f)&&(ui.agTurno==='Todos'||f.turno===ui.agTurno)).map(f=>({f,r:statusNoDia(d,f)}));
+  const gente=S.funcionarios.filter(f=>ativoEm(f,d)&&areaOk(ui.agArea,f)&&(ui.agTurno==='Todos'||turnoNoDia(d,f)===ui.agTurno)).map(f=>({f,r:statusNoDia(d,f)}));
   const resumo=GRUPOS.map(([c,l])=>{const n=gente.filter(x=>x.r.c===c).length;return n?`<span class="chip s-${c}">${l}: ${n}</span>`:'';}).join('');
   const grupos=GRUPOS.map(([c,l])=>{
     const ps=gente.filter(x=>x.r.c===c);if(!ps.length)return '';
-    return `<div class="card"><h2>${l} <span class="muted">(${ps.length})</span></h2><ul class="list">${ps.map(({f,r})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}</div><div class="m">DRT ${esc(f.drt)}, ${esc(f.turno)}, ${esc(turmaNoDia(d,f)||'sem turma')} ${areaChip(f)}</div></div><span class="chip s-${c}">${esc(r.status)}</span></li>`).join('')}</ul></div>`;
+    return `<div class="card"><h2>${l} <span class="muted">(${ps.length})</span></h2><ul class="list">${ps.map(({f,r})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}</div><div class="m">DRT ${esc(f.drt)}, ${esc(turnoNoDia(d,f))}, ${esc(codTurma(d,f))} ${areaChip(f)}</div></div><span class="chip s-${c}">${esc(r.status)}</span>${licPendDe(f,d)?'<span class="chip lowchip">Não lançada</span>':''}</li>`).join('')}</ul></div>`;
   }).join('');
   return `<h1>Diário</h1><div class="card">
     <div class="row" style="flex-wrap:nowrap;margin-bottom:8px"><button class="icon-btn" data-act="ag-step" data-n="-1" aria-label="Dia anterior">${ic('chevL')}</button>
@@ -854,10 +940,10 @@ function vTarefas(){
 }
 
 const MENU=[
-  ['ausencias','Ausências','Férias, faltas, afastamentos e folgas de acerto',()=>S.eventos.length,'calx'],
+  ['ausencias','Ausências','Férias, faltas, afastamentos, folgas de acerto e licenças',()=>{const p=licPend().length;return p?`<span class="badge" title="Licenças para lançar">${p}</span>`:S.eventos.length;},'calx'],
   ['extras','Trabalho extra','Quem veio trabalhar na folga',()=>S.extras.length,'timer'],
   ['mudanca','Mudança de Turma','Troca de turma a partir de uma data',()=>S.trocasTurma.length,'swap'],
-  ['turmas','Turmas','Ciclos 6x2 e onde cada um começa',()=>S.escalas.length,'cycle'],
+  ['turmas','Turmas','Nova escala (1 a 7), X, Y e 6x2',()=>S.escalas.length,'cycle'],
   ['equipe','Equipe','Colaboradores, área, turno e turma',()=>ativos().length,'users'],
   ['maquinas','Máquinas','Lista usada na escala e nas tarefas',()=>S.maquinas.length,'gear'],
   ['siglas','Siglas de troca','Siglas e legenda da mensagem',()=>S.tiposTroca.length,'tag'],
@@ -882,45 +968,61 @@ const SUBS={
     <div class="card">${list.length?`<ul class="list">${list.map(({e,i,f})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}</div><div class="m">${br(e.data)}, ${esc(f.turno)} ${areaChip(f)}</div></div>${acts('extra',i,false)}</li>`).join('')}</ul>`:vazio('Nenhum extra registrado.')}</div>`;
   },
   ausencias(){
-    const list=S.eventos.map((e,i)=>({e,i,f:byDrt(e.drt)})).filter(({e,f})=>f&&areaOk(ui.evArea,f)&&(ui.evTipo==='Todos'||e.tipo===ui.evTipo)&&(ui.evTurno==='Todos'||f.turno===ui.evTurno)&&(!ui.evDesde||e.fim>=ui.evDesde)).sort((a,b)=>b.e.inicio.localeCompare(a.e.inicio));
+    if(!licPend().length)ui.evPend=false;
+    const list=S.eventos.map((e,i)=>({e,i,f:byDrt(e.drt)})).filter(({e,f})=>f&&areaOk(ui.evArea,f)&&(ui.evTipo==='Todos'||e.tipo===ui.evTipo)&&(ui.evTurno==='Todos'||f.turno===ui.evTurno)&&(!ui.evDesde||e.fim>=ui.evDesde)&&(!ui.evPend||(e.tipo===LIC&&!e.lancado))).sort((a,b)=>b.e.inicio.localeCompare(a.e.inicio));
     const nFil=[ui.evTipo!=='Todos',ui.evTurno!=='Todos',ui.evArea!=='Todas',!!ui.evDesde].filter(Boolean).length;
-    const cls=t=>{t=(t||'');if(t.toLowerCase().includes('fér'))return 'ferias';if(t==='Folga Acerto')return 'folga';return 'falta';};
-    return subHead('Ausências','evento')+`<div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="ev-filtros" aria-expanded="${ui.evFiltros}">Filtros${nFil?` (${nFil})`:''}</button>${nFil?'<button class="btn sm ghost" data-act="ev-limpar">Limpar filtros</button>':''}</div>
+    const cls=t=>{t=(t||'');if(t.toLowerCase().includes('fér'))return 'ferias';if(t==='Folga Acerto'||t===LIC)return 'folga';return 'falta';};
+    return subHead('Ausências','evento')+`${licAviso('aus')}<div class="row" style="margin-bottom:12px">${S.eventos.some(e=>e.tipo===LIC)?`<button type="button" class="btn sm" data-act="lic-resumo">${ic('send')} Resumo de licenças</button>`:''}<button class="btn sm" data-act="ev-filtros" aria-expanded="${ui.evFiltros}">Filtros${nFil?` (${nFil})`:''}</button>${nFil?'<button class="btn sm ghost" data-act="ev-limpar">Limpar filtros</button>':''}</div>
     ${ui.evFiltros?`<div class="card"><div class="grid2">
       ${fld('Tipo',`<select data-bind="evTipo">${opts([['Todos','Todos'],...TIPOS],ui.evTipo)}</select>`)}
       ${fld('Turno',`<select data-bind="evTurno">${opts([['Todos','Todos'],...TURNOS],ui.evTurno)}</select>`)}
       ${fld('Área',`<select data-bind="evArea">${opts([['Todas','Todas'],...AREAS],ui.evArea)}</select>`)}
       ${fld('Ainda valendo em',`<input type="date" data-bind="evDesde" value="${ui.evDesde}">`)}</div></div>`:''}
-    <div class="card">${list.length?`<ul class="list">${list.map(({e,i,f})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}</div><div class="m"><span class="chip s-${cls(e.tipo)}">${esc(e.tipo)}</span>${e.tipo===PREV?esc(mesNome(prevMes(e))):e.inicio===e.fim?br(e.inicio):`${br(e.inicio)} a ${br(e.fim)}`}, ${esc(f.turno)}</div></div>${acts('evento',i)}</li>`).join('')}</ul>`:vazio('Nenhuma ausência encontrada.')}</div>`;
+    <div class="card">${list.length?`<ul class="list">${list.map(({e,i,f})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}</div><div class="m"><span class="chip s-${cls(e.tipo)}">${esc(e.tipo)}</span>${e.tipo===LIC?(e.lancado?'<span class="chip s-trabalho">Lançada</span>':`<button type="button" class="chip lowchip" data-act="lic-lancar" data-i="${i}" title="Marcar como lançada">Lançar no sistema</button>`):''}${e.tipo===PREV?esc(mesNome(prevMes(e))):e.inicio===e.fim?br(e.inicio):`${br(e.inicio)} a ${br(e.fim)}`}, ${esc(f.turno)}</div></div>${acts('evento',i)}</li>`).join('')}</ul>`:vazio('Nenhuma ausência encontrada.')}</div>`;
   },
   equipe(){
     const q=ui.fBusca.trim().toLowerCase();
-    const list=S.funcionarios.map((f,i)=>({f,i})).filter(({f})=>areaOk(ui.fArea,f)&&(ui.fTurno==='Todos'||f.turno===ui.fTurno)&&(ui.fSit==='Todos'||(ui.fSit==='Ativos')===ativoEm(f,hojeStr()))&&(!q||String(f.nome).toLowerCase().includes(q)||String(f.drt).includes(q))).sort((a,b)=>(a.f.ativo===false)-(b.f.ativo===false)||String(a.f.nome).localeCompare(String(b.f.nome),'pt-BR'));
+    const list=S.funcionarios.map((f,i)=>({f,i})).filter(({f})=>areaOk(ui.fArea,f)&&(ui.fTurno==='Todos'||turnoNoDia(hojeStr(),f)===ui.fTurno)&&(ui.fSit==='Todos'||(ui.fSit==='Ativos')===ativoEm(f,hojeStr()))&&(!q||String(f.nome).toLowerCase().includes(q)||String(f.drt).includes(q))).sort((a,b)=>(a.f.ativo===false)-(b.f.ativo===false)||String(a.f.nome).localeCompare(String(b.f.nome),'pt-BR'));
     return subHead('Equipe','funcionario')+`<div class="row" style="margin-bottom:12px">
       <input class="grow" id="fBusca" data-live="fBusca" type="search" placeholder="Buscar por nome ou DRT" value="${esc(ui.fBusca)}" aria-label="Buscar">
       <select class="grow" data-bind="fArea" aria-label="Área">${opts([['Todas','Todas as áreas'],...AREAS],ui.fArea)}</select></div>
     <div class="row" style="margin:-4px 0 12px">
       <select class="grow" data-bind="fTurno" aria-label="Turno">${opts([['Todos','Todos os turnos'],...TURNOS],ui.fTurno)}</select>
       <select class="grow" data-bind="fSit" aria-label="Situação">${opts([['Todos','Todas as situações'],['Ativos','Ativos'],['Inativos','Inativos']],ui.fSit)}</select></div>
-    <div class="card">${list.length?`<ul class="list">${list.map(({f,i})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}${f.ativo===false?` <span class="chip neutral">${f.inativoDesde?(f.inativoDesde>hojeStr()?'Inativo a partir de ':'Inativo desde ')+br(f.inativoDesde):'Inativo'}</span>`:''}</div><div class="m">DRT ${esc(f.drt)}, ${esc(f.turno)}, ${esc(turmaOrig(f)||'sem turma')} ${areaChip(f)}</div></div>${acts('funcionario',i)}</li>`).join('')}</ul>`:vazio(S.funcionarios.length?'Ninguém encontrado.':'Nenhum colaborador cadastrado.')}</div>`;
+    <div class="card">${list.length?`<ul class="list">${list.map(({f,i})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}${f.ativo===false?` <span class="chip neutral">${f.inativoDesde?(f.inativoDesde>hojeStr()?'Inativo a partir de ':'Inativo desde ')+br(f.inativoDesde):'Inativo'}</span>`:''}</div><div class="m">DRT ${esc(f.drt)}, ${esc(turnoNoDia(hojeStr(),f))}, ${esc(codTurma(hojeStr(),f))} ${areaChip(f)}</div></div>${acts('funcionario',i)}</li>`).join('')}</ul>`:vazio(S.funcionarios.length?'Ninguém encontrado.':'Nenhum colaborador cadastrado.')}</div>`;
   },
   turmas(){
     const hoje=hojeStr();
+    const semTxt=ds=>{const s=[...(ds||[])].sort((a,b)=>((a+6)%7)-((b+6)%7));const k=s.join(',');return k==='1,2,3,4,5'?'segunda a sexta':k==='2,3,4,5,6'?'terça a sábado':s.map(x=>DIAS_SEM[x]).join(', ');};
+    const modTxt=e=>{const m=modeloDe(e);return m==='nova'?`Nova escala, grupo ${e.grupo}`:m==='semanal'?`Dias fixos: ${semTxt(e.dias)}`:`6x2, ciclo desde ${br(e.inicio)}`;};
     const info=e=>{
-      if(!e.inicio)return '';
-      const df=diffDays(e.inicio,hoje);
-      if(df<0)return `Ciclo começa em ${br(e.inicio)}`;
-      const p=df%8;
-      return p<6?`Hoje: ${p+1}º dia de trabalho. Folga a partir de ${brCurto(addDays(hoje,6-p))}`:`Hoje: folga. Volta em ${brCurto(addDays(hoje,8-p))}`;
+      if(modeloDe(e)==='6x2'&&e.inicio&&hoje<e.inicio)return `Ciclo começa em ${br(e.inicio)}`;
+      const f0=folgaNaTurma(e,hoje);let n=1;while(n<70&&folgaNaTurma(e,addDays(hoje,n))===f0)n++;
+      return f0?`Hoje: folga. Volta em ${brCurto(addDays(hoje,n))}`:`Hoje: trabalha. Próxima folga ${brCurto(addDays(hoje,n))}`;
     };
-    return subHead('Turmas','turma','Nova')+`<div class="card">${S.escalas.length?`<ul class="list">${S.escalas.map((e,i)=>`<li class="item"><div class="main"><div class="t">${esc(e.nome)}</div><div class="m">Ciclo desde ${br(e.inicio)}</div><div class="m">${esc(info(e))}</div></div>${acts('turma',i)}</li>`).join('')}</ul>`:vazio('Nenhuma turma cadastrada.')}</div>
-    <p class="small muted">Cada turma segue 6 dias de trabalho e 2 de folga, contando a partir do início do ciclo.</p>`;
+    const qtd=n=>S.funcionarios.filter(f=>ativoEm(f,hoje)&&turmaNoDia(hoje,f)===n).length;
+    const temNova=S.escalas.some(e=>modeloDe(e)==='nova');
+    const nImp=new Set(S.trocasTurma.filter(t=>t.origem==='nova-escala').map(t=>String(t.drt))).size;
+    const topo=!temNova?`<div class="card"><h2>Nova escala de 7 turmas</h2>
+        <p class="small">Desde 16/12/2026 todo dia folgam 2 turmas vizinhas, num ciclo de 4 semanas 6x2, 1 semana 6x3 e 1 semana 5x3.</p>
+        <p class="small muted">Este passo cria as turmas 1 a 7, X (segunda a sexta) e Y (terça a sábado). As turmas atuais passam a se chamar “6x2 - 1”, “6x2 - 2”… e continuam valendo até a mudança de cada pessoa, preservando o histórico.</p>
+        <button class="btn primary block" data-act="ne-config">Criar turmas da nova escala</button></div>`
+      :`<div class="card"><h2>Mudança para a nova escala</h2>
+        <p class="small muted">Importe o PDF “Turmas definitivas por DRT” para lançar, para cada pessoa, a turma provisória de 16/12, a turma definitiva com a data de entrada e a folga de transição.</p>
+        ${nImp?`<p class="small"><span class="chip s-trabalho">Aplicada para ${nImp} ${nImp===1?'pessoa':'pessoas'}</span></p>`:''}
+        <button class="btn ${nImp?'':'primary '}block" data-act="ne-importar">Importar PDF das turmas</button></div>`;
+    const grupos=[['nova','Nova escala'],['semanal','Dias fixos da semana'],['6x2','Escala 6x2']].map(([m,t])=>{
+      const l=S.escalas.map((e,i)=>({e,i})).filter(x=>modeloDe(x.e)===m);if(!l.length)return '';
+      return `<div class="card"><h2>${t}</h2><ul class="list">${l.map(({e,i})=>{const c=corTurma(e),q=qtd(e.nome);return `<li class="item"><span class="sw" style="background:${c||'var(--surface-2)'}"></span><div class="main"><div class="t">${esc(nomeTurma(e.nome))}${q?` <span class="chip neutral">${q} ${q===1?'pessoa':'pessoas'} hoje</span>`:''}</div><div class="m">${esc(modTxt(e))}</div><div class="m">${esc(info(e))}</div></div>${acts('turma',i)}</li>`;}).join('')}</ul></div>`;
+    }).join('');
+    return subHead('Turmas','turma','Nova')+topo+(grupos||`<div class="card">${vazio('Nenhuma turma cadastrada.')}</div>`)+
+      `<p class="small muted">A turma de cada dia vem do cadastro da pessoa ou da Mudança de Turma válida naquele dia. Turma = turno + número: A3 é manhã, turma 3.</p>`;
   },
   mudanca(){
     const list=S.trocasTurma.map((t,i)=>({t,i,f:byDrt(t.drt)})).filter(x=>x.f&&areaOk(ui.ttArea,x.f)).sort((a,b)=>(b.t.dataInicio||'').localeCompare(a.t.dataInicio||''));
     return subHead('Mudança de Turma','mudanca','Nova')+`<div style="margin-bottom:12px"><select data-bind="ttArea" aria-label="Área">${opts([['Todas','Todas as áreas'],...AREAS],ui.ttArea)}</select></div>
     <div class="card">${list.length?`<ul class="list">${list.map(({t,i,f})=>`<li class="item"><div class="main"><div class="t">${esc(f.nome)}</div>
-      <div class="m">${esc(turmaOrig(f)||'sem turma')} para <b>${esc(t.novaEscala)}</b></div>
+      <div class="m">${esc(turmaOrig(f)||'sem turma')} para <b>${esc(nomeTurma(t.novaEscala))}</b>${t.novoTurno?`, turno da ${esc(t.novoTurno.toLowerCase())}`:''}${t.origem==='nova-escala'?' <span class="chip neutral">Nova escala</span>':''}</div>
       <div class="m">${t.dataFim?`${br(t.dataInicio)} a ${br(t.dataFim)}`:`A partir de ${br(t.dataInicio)}, sem fim`}${t.folgaAcerto?` <span class="chip s-folga">Folga acerto ${br(t.folgaAcerto)}</span>`:''}</div></div>${acts('mudanca',i)}</li>`).join('')}</ul>`:vazio('Nenhuma mudança registrada.')}</div>`;
   },
   maquinas(){
@@ -1278,6 +1380,163 @@ function agEscalaCard(){
     ${sem.length?`<div class="pt sem"><div class="pt-h"><b>Sem horário fixo</b><span>no dia</span><i>${sem.length}</i></div>${sem.map(e=>row(e,'')).join('')}</div>`:''}</div>`;
 }
 
+/* ---------- nova escala: configuração e importação do PDF de turmas ---------- */
+function renomearTurma(old,nome){
+  S.funcionarios.forEach(f=>{if(turmaOrig(f)===old){f.escalaNome=nome;f.escala=nome;}});
+  S.trocasTurma.forEach(t=>{if(t.novaEscala===old)t.novaEscala=nome;});
+}
+const SEMANAIS={X:{modelo:'semanal',dias:[1,2,3,4,5],cor:'#CFD8DC'},Y:{modelo:'semanal',dias:[2,3,4,5,6],cor:'#D7CCC8'},'Diária':{modelo:'semanal',dias:[1,2,3,4,5],cor:'#E0E0E0'}};
+function garantirTurma(n){
+  if(turmaObj(n))return;
+  if(/^[1-7]$/.test(n))S.escalas.push({nome:n,modelo:'nova',grupo:Number(n)});
+  else if(SEMANAIS[n])S.escalas.push({nome:n,...SEMANAIS[n]});
+}
+function ordenarTurmas(){
+  const o=e=>({nova:0,semanal:1,'6x2':2})[modeloDe(e)];
+  S.escalas.sort((a,b)=>o(a)-o(b)||(Number(a.grupo)||0)-(Number(b.grupo)||0)||String(a.nome).localeCompare(String(b.nome),'pt-BR',{numeric:true}));
+}
+function configurarNova(){
+  S.escalas.forEach(e=>{
+    if(modeloDe(e)!=='6x2'||/^6x2/i.test(e.nome))return;
+    const old=e.nome,base=String(old).replace(/^turma\s*/i,'');
+    let nn='6x2 - '+base,k=2;while(S.escalas.some(x=>x!==e&&x.nome===nn))nn=`6x2 - ${base} (${k++})`;
+    renomearTurma(old,nn);e.nome=nn;e.modelo='6x2';
+    const num=(base.match(/^(\d+)$/)||[])[1];if(!e.cor&&COR_6X2[num])e.cor=COR_6X2[num];
+  });
+  ['1','2','3','4','5','6','7','X','Y'].forEach(garantirTurma);
+  ordenarTurmas();
+}
+function neCod(s){
+  s=String(s||'').replace(/\s+/g,' ').trim();if(!s)return null;
+  let m=s.match(/^(6x2\s*-\s*)?([ABC])\s?(\d)$/i);
+  if(m)return{turma:m[3],turno:{A:'Manhã',B:'Tarde',C:'Noite'}[m[2].toUpperCase()],txt:(m[1]?'6x2 - ':'')+m[2].toUpperCase()+m[3],seis:!!m[1]};
+  m=s.match(/^([XY])\s?([123])\b/i);
+  if(m)return{turma:m[1].toUpperCase(),turno:TURNOS[Number(m[2])-1],txt:m[1].toUpperCase()+m[2]};
+  if(/di[aá]ria|confidencial/i.test(s))return{turma:'Diária',turno:null,txt:s.replace(/\s*sem mudan.*$/i,'')};
+  return null;
+}
+const neData=s=>{const m=String(s||'').match(/(\d{2})\/(\d{2})\/(\d{4})/);return m?`${m[3]}-${m[2]}-${m[1]}`:'';};
+function neParse(linhas){
+  const T=l=>l.items.map(i=>i.s).join(' ').trim();
+  const KEYS=[['drt',/^DRT$/i],['nome',/^Nome$/i],['setor',/^Setor$/i],['atual',/^Escala/i],['prov',/^Provis/i],['def',/^Turma$/i],['entrada',/^Entrada/i],['trans',/^Folga/i],['assin',/^Assinatura/i]];
+  let cols=null,sec='';const rows=[];
+  linhas.forEach(l=>{
+    const t=T(l);
+    const ms=t.match(/^(.+?)\s+[–-]\s+\d+\s+pessoa/i);if(ms){sec=ms[1].trim();return;}
+    if(l.items.some(it=>/^DRT$/i.test(it.s.trim()))&&/Escala/i.test(t)){
+      const hs=linhas.filter(o=>o.pg===l.pg&&Math.abs(o.y-l.y)<=14).flatMap(o=>o.items);
+      const c=[];KEYS.forEach(([k,re])=>{const it=hs.find(h=>re.test(h.s.trim()));if(it)c.push({k,x:it.x+it.w/2});});
+      if(c.length>=6)cols=c;return;
+    }
+    if(!cols||!l.items.length||!/^\d{1,6}$/.test(l.items[0].s.trim()))return;
+    const r={sec};
+    l.items.forEach(it=>{const cx=it.x+it.w/2;let b=null,bd=1e9;cols.forEach(c=>{const dd=Math.abs(c.x-cx);if(dd<bd){bd=dd;b=c.k;}});r[b]=r[b]?r[b]+' '+it.s.trim():it.s.trim();});
+    if(r.drt&&/^\d+$/.test(r.drt)&&(r.prov||r.def))rows.push(r);
+  });
+  return rows;
+}
+const neNorm=s=>String(s||'').replace(/["“”][^"“”]*["“”]/g,' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/([a-z])\1/g,'$1').trim().split(/\s+/).filter(Boolean);
+const neDrt=s=>String(s??'').trim().replace(/^0+(?=\d)/,'');
+function neMatch(f,rows){
+  const d=neDrt(f.drt);
+  const byD=rows.find(r=>neDrt(r.drt)===d);if(byD)return{r:byD,how:'drt'};
+  const tk=neNorm(f.nome);if(!tk.length)return null;
+  const sc=rows.map(r=>{const rt=neNorm(r.nome);if(!rt.length||!tk.every(t=>rt.includes(t)))return null;return{r,s:(/l[ií]der/i.test(r.sec)?20:/troca/i.test(r.sec)?10:0)+(rt[0]===tk[0]?1:0)};}).filter(Boolean).sort((a,b)=>b.s-a.s);
+  if(!sc.length)return null;
+  if(sc.length>1&&sc[0].s===sc[1].s)return{amb:sc.filter(x=>x.s===sc[0].s).map(x=>x.r)};
+  return{r:sc[0].r,how:'nome'};
+}
+function nePlano(f,r){
+  const A=neCod(r.atual),P0=neCod(r.prov),D0=neCod(r.def),P=P0||D0,D=D0||P0;
+  if(!P)return{erro:'A lista não tem a turma dessa pessoa.'};
+  const ent=neData(r.entrada),tr=neData(r.trans);
+  const entrada=ent&&ent>NOVA_BASE?ent:NOVA_BASE;
+  const semMud=/sem mudan/i.test(Object.values(r).join(' '));
+  const tu=x=>x.turno&&x.turno!==f.turno?x.turno:'';
+  const rec=(x,ini,fim,fa)=>({drt:f.drt,novaEscala:x.turma,novoTurno:tu(x),dataInicio:ini,dataFim:fim,folgaAcerto:fa,origem:'nova-escala'});
+  const avisos=[];
+  if(A&&A.seis){const t0=turmaOrig(f),n0=t0?curtoTurma(t0).replace(/\D/g,''):'';if(t0&&n0&&n0!==A.turma)avisos.push(`No app está na turma ${t0}`);if(A.turno&&f.turno&&A.turno!==f.turno)avisos.push(`No app está no turno da ${f.turno.toLowerCase()}`);}
+  if(semMud&&D.turma==='Diária'&&turmaOrig(f)==='Diária')return{recs:[],txt:'Sem mudança',avisos};
+  const recs=P.txt!==D.txt&&entrada>NOVA_BASE?[rec(P,NOVA_BASE,addDays(entrada,-1),''),rec(D,entrada,'',tr)]:[rec(D,NOVA_BASE,'',tr)];
+  let txt=`${r.atual||'?'} → ${P.txt} em 16/12`;
+  if(recs.length>1)txt+=` → ${D.txt} em ${brCurto(entrada)}`;
+  if(tr)txt+=`. Folga de transição ${brCurto(tr)}`;
+  if(semMud)txt=`${D.txt}, sem mudança`;
+  return{recs,txt,avisos,extra:!!(A&&A.seis&&A.turma==='2'&&P.turma==='2')};
+}
+let neRows=[];
+async function neImportar(input){
+  const file=input.files&&input.files[0];input.value='';if(!file)return;
+  toast('Lendo o PDF…',4000);
+  let L;try{L=await carregaPdf();}catch(e){toast('Não foi possível carregar o leitor de PDF. Confira a internet e tente de novo.',7000);return;}
+  let rows;try{rows=neParse(await pdfLinhas(L,await file.arrayBuffer()));}catch(e){toast('Não consegui abrir o PDF.',7000);return;}
+  if(!rows.length){toast('Não encontrei a tabela de turmas nesse PDF. Use o PDF “Turmas definitivas por DRT”.',8000);return;}
+  neRows=rows;nePreview();
+}
+const neVal=r=>`${r.drt} - ${r.nome||r.setor||''}`;
+function nePlanoHtml(f,r,how,amb){
+  if(!r){
+    if(amb)return `<span class="chip lowchip">Mais de uma pessoa com esse nome</span> ${esc(amb.map(x=>`${x.nome} (${x.drt})`).join(', '))}. Digite qual.`;
+    return '<span class="muted">Não encontrado. Digite o nome ou o DRT para escolher, ou deixe vazio para não alterar.</span>';
+  }
+  const p=nePlano(f,r);
+  const tag=how==='drt'?'<span class="chip s-trabalho">Pelo DRT</span>':how==='nome'?'<span class="chip s-ferias">Pelo nome, confira</span>':'<span class="chip neutral">Escolhido</span>';
+  return `${tag} ${esc(r.nome||'')} · ${esc(r.setor||r.sec||'')}<br><b>${esc(p.erro||p.txt)}</b>${(p.avisos||[]).map(a=>` <span class="chip lowchip">${esc(a)}</span>`).join('')}`;
+}
+function nePreview(){
+  const rows=neRows,gente=ativos().slice();
+  const ms=gente.map(f=>({f,m:neMatch(f,rows)}));
+  const ord=x=>!x.m||x.m.amb?0:x.m.how==='nome'?1:2;
+  ms.sort((a,b)=>ord(a)-ord(b)||String(a.f.nome).localeCompare(String(b.f.nome),'pt-BR'));
+  const ids=new Set(gente.map(f=>String(f.drt)));
+  const nTroc=S.trocasTurma.filter(t=>ids.has(String(t.drt))&&(t.dataInicio||'')>=NOVA_BASE&&t.origem!=='nova-escala').length;
+  const nAch=ms.filter(x=>x.m&&x.m.r).length;
+  const lista=[...rows].sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR'));
+  openSheet({title:'Aplicar nova escala',submitLabel:'Aplicar',
+    body:`<p class="small muted">${rows.length} pessoas lidas no PDF. Encontrei ${nAch} de ${gente.length} colaboradores do app. Confira cada um: para trocar, digite o nome ou o DRT; para não alterar alguém, apague o campo.</p>
+      <datalist id="neLista">${lista.map(r=>`<option value="${esc(neVal(r))}">`).join('')}</datalist>
+      <div>${ms.map((x,i)=>`<div class="ne-row"><div class="row" style="justify-content:space-between"><b>${esc(x.f.nome)}</b><span class="small muted">DRT ${esc(x.f.drt)}</span></div>
+        <input list="neLista" name="m${i}" data-k="${i}" autocomplete="off" value="${x.m&&x.m.r?esc(neVal(x.m.r)):''}" placeholder="Digite nome ou DRT" aria-label="Pessoa do PDF para ${esc(x.f.nome)}">
+        <div class="ne-plan" id="nep${i}">${nePlanoHtml(x.f,x.m&&x.m.r,x.m&&x.m.how,x.m&&x.m.amb)}</div></div>`).join('')}</div>
+      <div style="margin-top:14px"><label class="switch"><input type="checkbox" name="limpar"${nTroc?' checked':''}> Substituir as mudanças de turma já lançadas a partir de 16/12 (${nTroc})</label>
+      <label class="switch"><input type="checkbox" name="extra" checked> Lançar 17/12 como extra para quem veio da turma 2 da 6x2</label></div>
+      <p class="small muted">Para cada pessoa o app cria a mudança para a turma provisória em 16/12 e para a definitiva na data de entrada, com a folga de transição. Até 15/12 continua valendo a 6x2, então o histórico não muda.</p>`,
+    mount(form){
+      form.querySelectorAll('input[list=neLista]').forEach(inp=>inp.addEventListener('input',()=>{
+        const k=Number(inp.dataset.k),x=ms[k],d=(inp.value.match(/^\s*(\d+)/)||[])[1];
+        const r=d?rows.find(rr=>neDrt(rr.drt)===neDrt(d)):null;
+        const how=r&&x.m&&x.m.r===r?x.m.how:'manual';
+        $('#nep'+k).innerHTML=r?nePlanoHtml(x.f,r,how):inp.value.trim()?'<span class="muted">Escolha uma pessoa da lista.</span>':'<span class="muted">Não será alterado.</span>';
+      }));
+    },
+    submit(fd){
+      const pares=[],usados=new Map();
+      for(let i=0;i<ms.length;i++){
+        const v=g(fd,'m'+i);if(!v)continue;
+        const d=(v.match(/^(\d+)/)||[])[1],r=d&&rows.find(rr=>neDrt(rr.drt)===neDrt(d));
+        if(!r)return `Não achei “${v}” na lista do PDF (${ms[i].f.nome}).`;
+        if(usados.has(r.drt))return `${r.nome||r.drt} foi escolhido para ${usados.get(r.drt)} e ${ms[i].f.nome}.`;
+        usados.set(r.drt,ms[i].f.nome);pares.push({f:ms[i].f,r});
+      }
+      if(!pares.length)return 'Nenhuma pessoa escolhida.';
+      neAplicar(pares,{limpar:fd.get('limpar')==='on',extra:fd.get('extra')==='on'});
+    }});
+}
+function neAplicar(pares,opt){
+  if(!S.escalas.some(e=>modeloDe(e)==='nova'))configurarNova();
+  let n=0,ex=0;
+  pares.forEach(({f,r})=>{
+    const p=nePlano(f,r);if(p.erro)return;
+    const id=String(f.drt);
+    S.trocasTurma=S.trocasTurma.filter(t=>!(String(t.drt)===id&&(t.origem==='nova-escala'||(opt.limpar&&(t.dataInicio||'')>=NOVA_BASE))));
+    p.recs.forEach(rec=>{garantirTurma(rec.novaEscala);S.trocasTurma.push(rec);});
+    if(opt.extra&&p.extra&&!S.extras.some(e=>String(e.drt)===id&&e.data==='2026-12-17')){S.extras.push({drt:f.drt,data:'2026-12-17'});ex++;}
+    n++;
+  });
+  ordenarTurmas();save();render();
+  toast(`Nova escala aplicada para ${n} ${n===1?'pessoa':'pessoas'}${ex?`, com ${ex} ${ex===1?'extra':'extras'} em 17/12`:''}.`,6000);
+}
+
 function render(){
   _evMemo=null;_tMap=null;
   const a=document.activeElement;
@@ -1361,11 +1620,12 @@ const FORMS={
     body:r=>`${fld('Colaborador',`<select name="drt" required>${funcOpts('Todas',r.drt)}</select>`)}
       ${fld('Tipo',`<select name="tipo">${opts(TIPOS,r.tipo)}</select>`)}
       <div class="grid2" data-sh="datas">${fld('Início',`<input type="date" name="inicio" required value="${esc(r.tipo===PREV?'':r.inicio)}">`)}${fld('Fim',`<input type="date" name="fim" required value="${esc(r.tipo===PREV?'':r.fim)}">`)}</div>
-      <div data-sh="mes">${fld('Mês previsto',`<input type="month" name="mes" value="${esc(r.tipo===PREV?prevMes(r):'')}">`)}<p class="small muted">A pessoa fica fora do quadro durante o mês inteiro. Quando as férias forem confirmadas, troque por Férias com as datas certas.</p></div>`,
+      <div data-sh="mes">${fld('Mês previsto',`<input type="month" name="mes" value="${esc(r.tipo===PREV?prevMes(r):'')}">`)}<p class="small muted">A pessoa fica fora do quadro durante o mês inteiro. Quando as férias forem confirmadas, troque por Férias com as datas certas.</p></div>
+      <div data-sh="lic"><label class="switch"><input type="checkbox" name="lancado"${r.lancado?' checked':''}> Já lançada no sistema</label><p class="small muted" style="margin-top:-6px">A licença conta como folga. Enquanto não for marcada como lançada, o app mostra um alerta.</p></div>`,
     mount(form){
       const a=form.elements.inicio,b=form.elements.fim,m=form.elements.mes,t=form.elements.tipo;
       a.addEventListener('change',()=>{if(a.value&&(!b.value||b.value<a.value))b.value=a.value;});
-      const upd=()=>{const p=t.value===PREV;form.querySelector('[data-sh=datas]').hidden=p;form.querySelector('[data-sh=mes]').hidden=!p;a.required=!p;b.required=!p;m.required=p;};
+      const upd=()=>{const p=t.value===PREV;form.querySelector('[data-sh=datas]').hidden=p;form.querySelector('[data-sh=mes]').hidden=!p;a.required=!p;b.required=!p;m.required=p;form.querySelector('[data-sh=lic]').hidden=t.value!==LIC;};
       t.addEventListener('change',upd);upd();
     },
     submit(fd,i){
@@ -1376,6 +1636,7 @@ const FORMS={
         n={drt:g(fd,'drt'),tipo,mes,inicio:mes+'-01',fim:ymd(new Date(y,mm,0))};
       }else{
         n={drt:g(fd,'drt'),tipo,inicio:g(fd,'inicio'),fim:g(fd,'fim')};
+        if(tipo===LIC)n.lancado=fd.get('lancado')==='on';
         if(n.fim<n.inicio)return 'A data final vem antes da inicial.';
       }
       if(i<0)S.eventos.push(n);else S.eventos[i]=n;
@@ -1402,18 +1663,31 @@ const FORMS={
   },
   turma:{
     title:i=>i<0?'Nova turma':'Editar turma',
-    body:r=>`${fld('Nome da turma',`<input name="nome" required placeholder="Ex.: Turma A" value="${esc(r.nome)}">`)}${fld('Primeiro dia de trabalho do ciclo',`<input type="date" name="inicio" required value="${esc(r.inicio)}">`)}`,
+    body:r=>{
+      const m=r.nome!==undefined?modeloDe(r):'nova',dias=Array.isArray(r.dias)?r.dias:[1,2,3,4,5],gr=Number(r.grupo)||1;
+      return `${fld('Nome da turma',`<input name="nome" required placeholder="Ex.: 3" value="${esc(r.nome)}">`)}
+      ${fld('Tipo',`<select name="modelo">${opts([['nova','Nova escala (grupo 1 a 7)'],['semanal','Dias fixos da semana (X, Y, Diária)'],['6x2','6x2 (6 dias de trabalho e 2 de folga)']],m)}</select>`)}
+      <div data-sh="nova">${fld('Grupo',`<select name="grupo">${opts([1,2,3,4,5,6,7].map(k=>[k,'Grupo '+k]),gr)}</select>`)}</div>
+      <div data-sh="6x2">${fld('Primeiro dia de trabalho do ciclo',`<input type="date" name="inicio" value="${esc(r.inicio)}">`)}</div>
+      <div data-sh="semanal" class="fld"><span>Dias de trabalho</span><div class="crit">${[1,2,3,4,5,6,0].map(k=>`<label><input type="checkbox" name="d${k}"${dias.includes(k)?' checked':''}> ${DIAS_SEM[k]}</label>`).join('')}</div></div>
+      ${fld('Cor',`<input type="color" name="cor" value="${esc(corTurma(r)||(m==='nova'?COR_GRUPO[gr]:'#DCE8F7'))}" style="padding:4px;height:44px">`)}`;
+    },
+    mount(form){
+      const m=form.elements.modelo,g0=form.elements.grupo,c=form.elements.cor;
+      const upd=()=>{['nova','6x2','semanal'].forEach(k=>{form.querySelector(`[data-sh="${k}"]`).hidden=m.value!==k;});form.elements.inicio.required=m.value==='6x2';};
+      m.addEventListener('change',upd);g0.addEventListener('change',()=>{if(m.value==='nova')c.value=COR_GRUPO[g0.value];});upd();
+    },
     submit(fd,i){
-      const nome=g(fd,'nome'),inicio=g(fd,'inicio');
+      const nome=g(fd,'nome'),modelo=g(fd,'modelo');
       if(S.escalas.some((e,j)=>j!==i&&e.nome===nome))return `Já existe uma turma chamada ${nome}.`;
-      if(i>=0){
-        const old=S.escalas[i].nome;
-        if(old!==nome){
-          S.funcionarios.forEach(f=>{if(turmaOrig(f)===old){f.escalaNome=nome;f.escala=nome;}});
-          S.trocasTurma.forEach(t=>{if(t.novaEscala===old)t.novaEscala=nome;});
-        }
-        S.escalas[i]={nome,inicio};
-      }else S.escalas.push({nome,inicio});
+      const n={nome,modelo};
+      if(modelo==='nova')n.grupo=Number(g(fd,'grupo'))||1;
+      if(modelo==='6x2'){n.inicio=g(fd,'inicio');if(!n.inicio)return 'Informe o primeiro dia de trabalho do ciclo.';}
+      if(modelo==='semanal'){n.dias=[0,1,2,3,4,5,6].filter(k=>fd.get('d'+k)==='on');if(!n.dias.length)return 'Marque pelo menos um dia de trabalho.';}
+      const cor=g(fd,'cor');if(cor&&!(modelo==='nova'&&cor.toUpperCase()===COR_GRUPO[n.grupo]))n.cor=cor.toUpperCase();
+      if(i>=0){const old=S.escalas[i].nome;if(old!==nome)renomearTurma(old,nome);S.escalas[i]=n;}
+      else S.escalas.push(n);
+      ordenarTurmas();
     }
   },
   mudanca:{
@@ -1421,11 +1695,13 @@ const FORMS={
     body:r=>`${fld('Filtrar por área',`<select name="_area">${opts([['Todas','Todas as áreas'],...AREAS],'Todas')}</select>`)}
       ${fld('Colaborador',`<select name="drt" required>${funcOpts('Todas',r.drt)}</select>`)}
       ${fld('Nova turma',`<select name="novaEscala" required>${turmaOpts(r.novaEscala)}</select>`)}
+      ${fld('Turno a partir dessa mudança',`<select name="novoTurno">${opts([['','Mantém o turno do cadastro'],...TURNOS],r.novoTurno||'')}</select>`)}
       <div class="grid2">${fld('A partir de',`<input type="date" name="dataInicio" required value="${esc(r.dataInicio)}">`)}${fld('Até (opcional)',`<input type="date" name="dataFim" value="${esc(r.dataFim)}">`)}</div>
       ${fld('Folga de acerto (opcional)',`<input type="date" name="folgaAcerto" value="${esc(r.folgaAcerto)}">`)}`,
     mount(form){const a=form.elements._area,s=form.elements.drt;a.addEventListener('change',()=>{const cur=s.value;s.innerHTML=funcOpts(a.value,cur);});},
     submit(fd,i){
-      const n={drt:g(fd,'drt'),novaEscala:g(fd,'novaEscala'),dataInicio:g(fd,'dataInicio'),dataFim:g(fd,'dataFim'),folgaAcerto:g(fd,'folgaAcerto')};
+      const n={drt:g(fd,'drt'),novaEscala:g(fd,'novaEscala'),novoTurno:g(fd,'novoTurno'),dataInicio:g(fd,'dataInicio'),dataFim:g(fd,'dataFim'),folgaAcerto:g(fd,'folgaAcerto')};
+      if(i>=0&&S.trocasTurma[i].origem)n.origem=S.trocasTurma[i].origem;
       if(n.dataFim&&n.dataFim<n.dataInicio)return 'A data final vem antes da inicial.';
       if(i<0)S.trocasTurma.push(n);else S.trocasTurma[i]=n;
     }
@@ -1618,6 +1894,8 @@ document.addEventListener('click',e=>{
     case 'clear-all':confirmar('Apagar todos os dados deste aparelho? Isso não pode ser desfeito.','Apagar tudo',()=>{try{Object.values(KEYS).forEach(k=>localStorage.removeItem(k));}catch(e){}load();zap=null;render();toast('Dados apagados.');});break;
     case 'ag-novo':agForm(null);break;
     case 'ag-importar':$('#agArq').click();break;
+    case 'ne-importar':$('#neArq').click();break;
+    case 'ne-config':confirmar('Criar as turmas 1 a 7, X e Y da nova escala? As turmas atuais passam a se chamar “6x2 - …” e continuam valendo até a mudança de cada pessoa.','Criar turmas',()=>{configurarNova();save();render();toast('Turmas da nova escala criadas. Agora importe o PDF das turmas.',6000);},false);break;
     case 'ag-filtros':ui.agFiltros=!ui.agFiltros;render();break;
     case 'ag-tf':ui.agFornos.has(d.v)?ui.agFornos.delete(d.v):ui.agFornos.add(d.v);render();break;
     case 'ag-tk':ui.agKinds.has(d.v)?ui.agKinds.delete(d.v):ui.agKinds.add(d.v);render();break;
@@ -1628,6 +1906,10 @@ document.addEventListener('click',e=>{
     case 'ag-del':{const id=d.id,m=S.agEv.find(x=>x.id===id);closeSheet();if(m)confirmar(`Excluir o evento ${m.titulo}?`,'Excluir',()=>{S.agEv=S.agEv.filter(x=>x.id!==id);save();render();toast('Evento excluído.');});break;}
     case 'tar-do-ev':closeSheet();openForm('tarefa',-1,{pcpId:d.id});break;
     case 'tar-toggle-ev':{const t=S.tarefas[Number(d.i)];if(t){t.status=t.status==='Aberta'?'Concluida':'Aberta';save();render();agAbrir(d.id);toast(t.status==='Aberta'?'Tarefa reaberta.':'Tarefa concluída.');}break;}
+    case 'lic-lancar':{const e=S.eventos[Number(d.i)];if(e){e.lancado=true;save();render();toast('Licença marcada como lançada.');}break;}
+    case 'lic-resumo':licResumo();break;
+    case 'lic-filtro':ui.evPend=!ui.evPend;render();break;
+    case 'lic-ver':ui.evPend=true;ui.tab='mais';ui.sub='ausencias';render();top0();break;
     case 'sheet-close':closeSheet();break;
   }
 });
@@ -1635,6 +1917,7 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.id==='fileImport'){importar(el);return;}
   if(el.id==='agArq'){agImportar(el);return;}
+  if(el.id==='neArq'){neImportar(el);return;}
   if(el.closest('#sheet'))return;
   if(el.dataset.eq!==undefined){const e=S.equipes[Number(el.dataset.eq)];if(e){e.ativo=el.checked;save();render();toast(`${e.nome} ${e.ativo?'ativada':'inativada'} na escala.`);}return;}
   if(el.dataset.lim){
