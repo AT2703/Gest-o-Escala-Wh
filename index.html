@@ -256,6 +256,7 @@ button.chip.lowchip{border:1px solid var(--danger)}
 .tchip{color:#111!important;font-weight:700;border:0}
 .folgas{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
 .day .fol{display:flex;gap:2px;overflow:hidden;white-space:nowrap}
+.day .fol i.velha{opacity:.45}
 .day .fol i{font-style:normal;color:#111;font-weight:700;border-radius:3px;padding:0 3px;background:var(--f-bg);line-height:1.35}
 .sw{width:16px;height:16px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.18);align-self:flex-start;margin-top:3px}
 .ne-row{padding:10px 0;border-top:1px solid var(--line)}
@@ -443,7 +444,39 @@ function trocaNoDia(d,f){
   if(!v.length)return null;
   v.sort((a,b)=>(b.dataInicio||'').localeCompare(a.dataInicio||''));return v[0];
 }
-function turmaNoDia(d,f){const t=trocaNoDia(d,f);return t?t.novaEscala:turmaOrig(f);}
+function turmaNoDia(d,f){
+  const t=trocaNoDia(d,f);if(t)return t.novaEscala;
+  /* turma encerrada (ex.: 6x2 até 15/12) passa para a seguinte, como no plano de transição */
+  let n=turmaOrig(f);
+  for(let k=0;k<5;k++){const e=turmaObj(n);if(!e||!e.ate||d<=e.ate||!e.seguinte)break;n=e.seguinte;}
+  return n;
+}
+/* Transição da 6x2 (16/12/2026): turma 1 vai para a 1, a 2 para a 2, a 3 para a 4 e a 4 para a 6 */
+const SEIS_PARA={1:'1',2:'2',3:'4',4:'6'};
+function migrarSeis(){
+  if(!S.escalas.some(e=>modeloDe(e)==='nova'))return;
+  S.escalas.forEach(e=>{
+    if(modeloDe(e)!=='6x2'||e.ate!==undefined)return;
+    e.ate=addDays(NOVA_BASE,-1);
+    const num=curtoTurma(e.nome).replace(/^turma\s*/i,'').replace(/\s*\(\d+\)$/,'');
+    e.seguinte=SEIS_PARA[num]&&turmaObj(SEIS_PARA[num])?SEIS_PARA[num]:'';
+  });
+  /* 17/12: quem veio da turma 2 da 6x2 trabalhou como extra pago (lançado uma vez; pode ser excluído em Trabalho extra) */
+  const D17=addDays(NOVA_BASE,1);let novos=0;
+  S.escalas.forEach(e=>{
+    if(modeloDe(e)!=='6x2'||e.extra17||e.seguinte!=='2')return;
+    e.extra17=true;
+    S.funcionarios.forEach(f=>{
+      const id=String(f.drt);
+      if(!ativoEm(f,D17)||turmaNoDia(addDays(NOVA_BASE,-1),f)!==e.nome||turmaNoDia(D17,f)!=='2')return;
+      if(S.extras.some(x=>String(x.drt)===id&&x.data===D17))return;
+      if(S.eventos.some(x=>String(x.drt)===id&&D17>=x.inicio&&D17<=x.fim))return;
+      S.extras.push({drt:f.drt,data:D17});novos++;
+    });
+    novos=novos||0.5;
+  });
+  if(novos)save();
+}
 function turnoNoDia(d,f){const t=trocaNoDia(d,f);return (t&&t.novoTurno)||f.turno;}
 /* Código da turma como na empresa: A3, B6, X2... */
 function codTurma(d,f){
@@ -469,15 +502,23 @@ function statusNoDia(d,f){
 /* Turmas de revezamento de folga no dia, só as que têm alguém nelas */
 function turmasDeFolga(d){
   const usadas=new Set(S.funcionarios.filter(f=>ativoEm(f,d)).map(f=>turmaNoDia(d,f)));
-  return S.escalas.filter(e=>modeloDe(e)!=='semanal'&&usadas.has(e.nome)&&folgaNaTurma(e,d)).map(e=>e.nome);
+  /* a partir de 16/12 as turmas da nova escala aparecem sempre; as outras só se ainda tiverem alguém */
+  const fixa=e=>modeloDe(e)==='nova'&&d>=NOVA_BASE;
+  return S.escalas.filter(e=>modeloDe(e)!=='semanal'&&(fixa(e)||usadas.has(e.nome))&&folgaNaTurma(e,d)).map(e=>e.nome);
 }
+/* quem ainda segue a 6x2 num dia da nova escala */
+function naSeisPorDois(d){return ativos().filter(f=>{const e=turmaObj(turmaNoDia(d,f));return e&&modeloDe(e)==='6x2';});}
 function turmaPill(n,cls='chip folga-chip'){const c=corTurma(turmaObj(n));return c?`<span class="${cls} tchip" style="background:${c}">${esc(nomeTurma(n))}</span>`:`<span class="${cls} s-folga">${esc(nomeTurma(n))}</span>`;}
 function folgaChip(d){
   const fol=turmasDeFolga(d);if(!fol.length)return '';
   return `<span class="folgas">${fol.map(n=>turmaPill(n)).join('')}<span class="small muted">de folga</span></span>`;
 }
 function novaAviso(){
-  if(S.escalas.some(e=>modeloDe(e)==='nova')||!S.funcionarios.length||hojeStr()<NOVA_BASE)return '';
+  if(!S.funcionarios.length||hojeStr()<NOVA_BASE)return '';
+  if(S.escalas.some(e=>modeloDe(e)==='nova')){
+    const n=naSeisPorDois(hojeStr()).length;if(!n)return '';
+    return `<div class="aviso row" style="justify-content:space-between;margin:0 0 12px"><span>${n} ${n===1?'colaborador ainda segue':'colaboradores ainda seguem'} a escala 6x2. Lance a turma nova de cada um em Mudança de Turma ou importe o PDF das turmas.</span><button class="btn sm" data-act="goto" data-tab="mais" data-sub="turmas">Ver</button></div>`;
+  }
   return `<div class="aviso row" style="justify-content:space-between;margin:0 0 12px"><span>A nova escala de 7 turmas começou em 16/12. Configure as turmas para o app seguir as novas folgas.</span><button class="btn sm" data-act="goto" data-tab="mais" data-sub="turmas">Configurar</button></div>`;
 }
 /* Limite: mínimo de pessoas trabalhando por turno em cada área */
@@ -832,7 +873,7 @@ function vCalendario(){
     const fol=turmasDeFolga(ds);
     const low=abaixoLimite(ds,ui.calArea,ui.calTurno);
     cells+=`<button type="button" class="day${ds===hoje?' today':''}${ds===ui.calSel?' sel':''}${low.length?' low':''}" data-act="cal-day" data-d="${ds}" aria-label="${d}, ${trab} trabalhando${low.length?', abaixo do limite':''}${fol.length?', folga de '+esc(fol.join(' e ')):''}">${low.length?'<span class="lowmark" aria-hidden="true">!</span>':''}
-      <span class="n">${d}</span>${fol.length?`<span class="fol">${fol.map(n=>{const c=corTurma(turmaObj(n));return `<i${c?` style="background:${c}"`:''}>${esc(curtoTurma(n))}</i>`;}).join('')}</span>`:''}
+      <span class="n">${d}</span>${fol.length?`<span class="fol">${fol.map(n=>{const c=corTurma(turmaObj(n));return `<i${modeloDe(turmaObj(n))==='6x2'&&ds>=NOVA_BASE?' class="velha"':''}${c?` style="background:${c}"`:''}>${esc(curtoTurma(n))}</i>`;}).join('')}</span>`:''}
       <span class="cnt">${trab}/${gd.length}</span><span class="bar">${bar}</span></button>`;
   }
   let det='';
@@ -994,8 +1035,9 @@ const SUBS={
   turmas(){
     const hoje=hojeStr();
     const semTxt=ds=>{const s=[...(ds||[])].sort((a,b)=>((a+6)%7)-((b+6)%7));const k=s.join(',');return k==='1,2,3,4,5'?'segunda a sexta':k==='2,3,4,5,6'?'terça a sábado':s.map(x=>DIAS_SEM[x]).join(', ');};
-    const modTxt=e=>{const m=modeloDe(e);return m==='nova'?`Nova escala, grupo ${e.grupo}`:m==='semanal'?`Dias fixos: ${semTxt(e.dias)}`:`6x2, ciclo desde ${br(e.inicio)}`;};
+    const modTxt=e=>{const m=modeloDe(e);return m==='nova'?`Nova escala, grupo ${e.grupo}`:m==='semanal'?`Dias fixos: ${semTxt(e.dias)}`:`6x2, ciclo desde ${br(e.inicio)}${e.ate?`, até ${br(e.ate)}`:''}${e.ate&&e.seguinte?`. Depois vai para a ${nomeTurma(e.seguinte)}`:''}`;};
     const info=e=>{
+      if(modeloDe(e)==='6x2'&&e.ate&&hoje>e.ate)return 'Encerrada';
       if(modeloDe(e)==='6x2'&&e.inicio&&hoje<e.inicio)return `Ciclo começa em ${br(e.inicio)}`;
       const f0=folgaNaTurma(e,hoje);let n=1;while(n<70&&folgaNaTurma(e,addDays(hoje,n))===f0)n++;
       return f0?`Hoje: folga. Volta em ${brCurto(addDays(hoje,n))}`:`Hoje: trabalha. Próxima folga ${brCurto(addDays(hoje,n))}`;
@@ -1400,7 +1442,7 @@ function configurarNova(){
     if(modeloDe(e)!=='6x2'||/^6x2/i.test(e.nome))return;
     const old=e.nome,base=String(old).replace(/^turma\s*/i,'');
     let nn='6x2 - '+base,k=2;while(S.escalas.some(x=>x!==e&&x.nome===nn))nn=`6x2 - ${base} (${k++})`;
-    renomearTurma(old,nn);e.nome=nn;e.modelo='6x2';
+    renomearTurma(old,nn);e.nome=nn;e.modelo='6x2';delete e.ate;
     const num=(base.match(/^(\d+)$/)||[])[1];if(!e.cor&&COR_6X2[num])e.cor=COR_6X2[num];
   });
   ['1','2','3','4','5','6','7','X','Y'].forEach(garantirTurma);
@@ -1538,6 +1580,7 @@ function neAplicar(pares,opt){
 }
 
 function render(){
+  migrarSeis();
   _evMemo=null;_tMap=null;
   const a=document.activeElement;
   const fid=a&&a.id&&$('#app').contains(a)?a.id:null;
@@ -1668,7 +1711,8 @@ const FORMS={
       return `${fld('Nome da turma',`<input name="nome" required placeholder="Ex.: 3" value="${esc(r.nome)}">`)}
       ${fld('Tipo',`<select name="modelo">${opts([['nova','Nova escala (grupo 1 a 7)'],['semanal','Dias fixos da semana (X, Y, Diária)'],['6x2','6x2 (6 dias de trabalho e 2 de folga)']],m)}</select>`)}
       <div data-sh="nova">${fld('Grupo',`<select name="grupo">${opts([1,2,3,4,5,6,7].map(k=>[k,'Grupo '+k]),gr)}</select>`)}</div>
-      <div data-sh="6x2">${fld('Primeiro dia de trabalho do ciclo',`<input type="date" name="inicio" value="${esc(r.inicio)}">`)}</div>
+      <div data-sh="6x2">${fld('Primeiro dia de trabalho do ciclo',`<input type="date" name="inicio" value="${esc(r.inicio)}">`)}
+        <div class="grid2">${fld('Vale até (opcional)',`<input type="date" name="ate" value="${esc(r.ate||'')}">`)}${fld('Depois passa para',`<select name="seguinte"><option value="">Nenhuma</option>${opts(S.escalas.filter(x=>x.nome!==r.nome).map(x=>[x.nome,nomeTurma(x.nome)]),r.seguinte||'')}</select>`)}</div></div>
       <div data-sh="semanal" class="fld"><span>Dias de trabalho</span><div class="crit">${[1,2,3,4,5,6,0].map(k=>`<label><input type="checkbox" name="d${k}"${dias.includes(k)?' checked':''}> ${DIAS_SEM[k]}</label>`).join('')}</div></div>
       ${fld('Cor',`<input type="color" name="cor" value="${esc(corTurma(r)||(m==='nova'?COR_GRUPO[gr]:'#DCE8F7'))}" style="padding:4px;height:44px">`)}`;
     },
@@ -1682,7 +1726,7 @@ const FORMS={
       if(S.escalas.some((e,j)=>j!==i&&e.nome===nome))return `Já existe uma turma chamada ${nome}.`;
       const n={nome,modelo};
       if(modelo==='nova')n.grupo=Number(g(fd,'grupo'))||1;
-      if(modelo==='6x2'){n.inicio=g(fd,'inicio');if(!n.inicio)return 'Informe o primeiro dia de trabalho do ciclo.';}
+      if(modelo==='6x2'){n.inicio=g(fd,'inicio');if(!n.inicio)return 'Informe o primeiro dia de trabalho do ciclo.';n.ate=g(fd,'ate');n.seguinte=n.ate?g(fd,'seguinte'):'';}
       if(modelo==='semanal'){n.dias=[0,1,2,3,4,5,6].filter(k=>fd.get('d'+k)==='on');if(!n.dias.length)return 'Marque pelo menos um dia de trabalho.';}
       const cor=g(fd,'cor');if(cor&&!(modelo==='nova'&&cor.toUpperCase()===COR_GRUPO[n.grupo]))n.cor=cor.toUpperCase();
       if(i>=0){const old=S.escalas[i].nome;if(old!==nome)renomearTurma(old,nome);S.escalas[i]=n;}
